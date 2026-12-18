@@ -1,0 +1,27 @@
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+.env
+*.save
+
+# Dependencies
+node_modules/
+.venv/
+venv/
+
+# Python
+__pycache__/
+*.py[cod]
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# System files
+.DS_Store
+Thumbs.db
+
+# Large installer
+Docker Desktop Installer.exe

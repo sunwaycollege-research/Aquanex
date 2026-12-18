@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Omni Robot Controller</title>
+<style>
+:root{color-scheme:dark;font-family:Segoe UI,Arial,sans-serif;background:#10151d;color:#edf2f7}*{box-sizing:border-box}body{margin:0;padding:24px}.wrap{max-width:950px;margin:auto}h1{margin:0 0 6px;font-size:28px}.sub{color:#9eacbd;margin:0 0 22px}.panel{background:#1a2330;border:1px solid #2c394a;border-radius:14px;padding:18px;margin:14px 0}.row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.status{display:inline-flex;align-items:center;gap:8px;color:#aebccc}.dot{width:10px;height:10px;border-radius:50%;background:#d9534f}.dot.on{background:#38c982}.select,button{border:1px solid #3a4b60;border-radius:9px;padding:11px 14px;background:#253346;color:#fff;font-size:15px;cursor:pointer}.primary{background:#1769aa;border-color:#267fca}.danger{background:#702d35;border-color:#a3444d}.muted{color:#9eacbd;font-size:13px}.drive{display:grid;grid-template-columns:repeat(3,108px);gap:10px;justify-content:center;margin:20px auto 6px}.drive button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;height:70px;padding:8px 6px;font-size:20px;font-weight:700;line-height:1.1;touch-action:none;user-select:none}.drive button small{font-size:12px;font-weight:500;color:#d6e0ec}.drive button:disabled,button[data-cmd]:disabled{opacity:.3;cursor:not-allowed}.sensors{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.sensor{background:#121a24;padding:12px;border-radius:10px;text-align:center}.sensor b{display:block;font-size:22px;margin-top:6px}.sensor.blocked{outline:1px solid #e05252}.big{font-size:20px;font-weight:700}.tag{padding:5px 9px;border-radius:20px;background:#344357;font-size:12px}.center{text-align:center}.wide{width:100%}@media(max-width:600px){body{padding:12px}.sensors{grid-template-columns:repeat(2,1fr)}.drive{grid-template-columns:repeat(3,minmax(88px,104px));gap:8px}}
+</style></head>
+<body><main class="wrap">
+<h1>Omni Robot Controller</h1><p class="sub">Laptop + Arduino Mega · Manual and fish-following control</p>
+<section class="panel"><div class="row"><span class="status"><i id="connDot" class="dot"></i><span id="connText">Arduino disconnected</span></span><span class="tag" id="modeTag">MANUAL</span><span class="muted" id="serialPath"></span></div><div class="row" style="margin-top:14px"><select id="portSelect" class="select"><option value="auto">Auto-detect Arduino</option></select><button id="refreshPorts">Refresh ports</button><button class="primary" id="connectBtn">Connect</button><button id="disconnectBtn">Disconnect</button></div></section>
+<section class="panel"><h2>Driving mode</h2><div class="row"><button class="primary" id="manualMode">1 · WASD Manual</button><button id="fishMode">2 · Fish Automatic</button></div><p class="muted" id="modeHelp">Hold W/A/S/D (or Q/E/Z/C for diagonals) to move. Release to stop.</p></section>
+<section class="panel" id="manualPanel"><h2>Manual driving</h2><p class="muted">Keyboard or press-and-hold buttons. Releasing a key/button stops the robot.</p><div class="drive">
+<button data-cmd="Q">Q<small>Front-left</small></button><button data-cmd="W">W<small>Forward</small></button><button data-cmd="E">E<small>Front-right</small></button>
+<button data-cmd="A">A<small>Left</small></button><button data-cmd="X" class="danger">STOP</button><button data-cmd="D">D<small>Right</small></button>
+<button data-cmd="Z">Z<small>Back-left</small></button><button data-cmd="S">S<small>Backward</small></button><button data-cmd="C">C<small>Back-right</small></button>
+</div></section>
+<section class="panel" id="fishPanel" hidden><h2>Fish automatic driving</h2><p>Selecting Fish Automatic automatically starts the camera tracker (no separate script needed). The robot follows the direction from the camera-frame centre toward the detected fish's head.</p><div class="row"><span class="tag" id="visionTag">TRACKER STOPPED</span><span class="tag" id="autoCommand">Command: STOP</span></div><div class="row" style="margin-top:12px"><label class="muted" for="cameraSelect">Camera:</label><select id="cameraSelect" class="select"><option value="1">Camera 1 (Default)</option><option value="0">Camera 0</option><option value="2">Camera 2</option></select><button class="primary" id="restartFishBtn">Restart Tracker</button><button id="stopFishBtn">Stop Tracker</button></div><p class="muted" id="fishStatusNote">Switch to 1 · WASD Manual at any time to stop the camera tracker and resume manual driving.</p></section>
+<section class="panel"><h2>Ultrasonic sensors</h2><div class="sensors">
+<div class="sensor" id="sensor-front">Front<b id="frontVal">—</b><small>cm</small></div><div class="sensor" id="sensor-right">Right<b id="rightVal">—</b><small>cm</small></div><div class="sensor" id="sensor-back">Back<b id="backVal">—</b><small>cm</small></div><div class="sensor" id="sensor-left">Left<b id="leftVal">—</b><small>cm</small></div>
+</div><p class="muted" id="sensorNote">Waiting for Arduino telemetry. Movement is locked if readings are missing or stale.</p></section>
+<section class="panel center"><div class="big" id="movementText">Robot stopped</div><p class="muted" id="thresholdNote">Obstacle threshold: 10 cm · Keep wheels raised during initial testing.</p><button class="danger wide" id="stopBtn">STOP ROBOT</button></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const previewPanel=document.createElement('div');
+previewPanel.style.cssText='margin-top:14px;background:#0d1219;border:1px solid #2c394a;border-radius:10px;overflow:hidden;text-align:center;min-height:180px';
+const previewNote=document.createElement('p');
+previewNote.id='fishPreviewNote';
+previewNote.className='muted';
+previewNote.style.padding='55px 12px';
+previewNote.textContent='Waiting for live camera preview...';
+const previewImage=document.createElement('img');
+previewImage.id='fishPreview';
+previewImage.alt='Live fish-tracking camera preview';
+previewImage.style.cssText='width:100%;max-height:480px;object-fit:contain';
+previewImage.hidden=true;
+previewPanel.append(previewNote,previewImage);
+$('fishPanel').appendChild(previewPanel);
+const BLOCKS={W:['front'],S:['back'],A:['left'],D:['right'],Q:['front','left'],E:['front','right'],Z:['back','left'],C:['back','right'],X:[]};
+const cmdNames={W:'Forward',S:'Backward',A:'Left',D:'Right',Q:'Front-left',E:'Front-right',Z:'Back-left',C:'Back-right'};
+const keyMap={w:'W',a:'A',s:'S',d:'D',q:'Q',e:'E',z:'Z',c:'C'};
+const heldKeys=new Set();
+let currentMode='manual',held=null,repeatTimer=null,polling=false,lastStatus={connected:false,sensorsFresh:false,obstacleCm:10,failClosedNoEcho:false};
+
+previewImage.onload=()=>{previewNote.hidden=true;};
+previewImage.onerror=()=>{
+  previewImage.hidden=true;
+  previewNote.hidden=false;
+  previewNote.textContent='Waiting for live camera frames...';
+};
+
+async function api(url,body){
+  const r=await fetch(url,{method:body!==undefined?'POST':'GET',headers:{'Content-Type':'application/json'},body:body!==undefined?JSON.stringify(body):undefined});
+  let d={};try{d=await r.json();}catch{}
+  if(!r.ok)throw Error(d.error||'Request failed');
+  return d;
+}
+
+function applyModeUI(m){
+  currentMode=m;
+  $('manualPanel').hidden=m!=='manual';
+  $('fishPanel').hidden=m!=='fish';
+  $('manualMode').classList.toggle('primary',m==='manual');
+  $('fishMode').classList.toggle('primary',m==='fish');
+  $('modeTag').textContent=m==='fish'?'FISH AUTOMATIC':'MANUAL';
+  $('modeHelp').textContent=m==='manual'
+    ?'Hold W/A/S/D (or Q/E/Z/C for diagonals) to move. Release to stop.'
+    :'Fish tracker runs automatically in this mode. Switch back to Manual to stop it.';
+}
+
+async function refreshPorts(){
+  try{
+    const ports=await api('/api/ports');
+    const sel=$('portSelect');
+    const prev=sel.value;
+    sel.innerHTML='<option value="auto">Auto-detect Arduino</option>';
+    ports.forEach(p=>{
+      const o=document.createElement('option');
+      o.value=p.path;
+      o.textContent=`${p.path} — ${p.manufacturer||p.friendlyName||'Serial device'}`;
+      sel.appendChild(o);
+    });
+    if([...sel.options].some(o=>o.value===prev))sel.value=prev;
+  }catch(e){console.warn(e);}
+}
+
+$('refreshPorts').onclick=refreshPorts;
+$('connectBtn').onclick=async()=>{try{await api('/api/connect',{port:$('portSelect').value});await poll();}catch(e){alert(e.message);}};
+$('disconnectBtn').onclick=async()=>{heldKeys.clear();stopMove();try{await api('/api/disconnect',{});await poll();}catch(e){alert(e.message);}};
+
+async function send(cmd){
+  try{await api('/api/control',{command:cmd});}
+  catch(e){if(cmd!=='X')console.warn(e.message);}
+}
+
+async function requestStop(){
+  heldKeys.clear();
+  if(repeatTimer){clearInterval(repeatTimer);repeatTimer=null;}
+  held=null;
+  try{await api('/api/stop',{});}
+  catch{await send('X');}
+}
+
+function clearRepeat(){
+  if(repeatTimer){clearInterval(repeatTimer);repeatTimer=null;}
+}
+
+function startMove(cmd){
+  if(currentMode!=='manual'||held===cmd)return;
+  const btn=document.querySelector(`[data-cmd="${cmd}"]`);
+  if(btn&&btn.disabled)return;
+  held=cmd;
+  clearRepeat();
+  send(cmd);
+  repeatTimer=setInterval(()=>{
+    if(held===cmd&&currentMode==='manual')send(cmd);
+  },250);
+}
+
+function stopMove(){
+  clearRepeat();
+  if(held!==null){held=null;send('X');}
+}
+
+document.querySelectorAll('[data-cmd]').forEach(b=>{
+  const c=b.dataset.cmd;
+  if(c==='X'){b.addEventListener('click',requestStop);return;}
+  b.addEventListener('pointerdown',e=>{e.preventDefault();if(!b.disabled)startMove(c);});
+  ['pointerup','pointercancel','pointerleave','lostpointercapture'].forEach(ev=>b.addEventListener(ev,()=>{
+    if(held===c)stopMove();
+  }));
+});
+
+document.addEventListener('keydown',e=>{
+  if(e.repeat||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement.tagName))return;
+  if(e.key==='Escape'){e.preventDefault();requestStop();return;}
+  const c=keyMap[e.key.toLowerCase()];
+  if(c){e.preventDefault();heldKeys.add(c);startMove(c);}
+});
+
+document.addEventListener('keyup',e=>{
+  const c=keyMap[e.key.toLowerCase()];
+  if(!c)return;
+  heldKeys.delete(c);
+  if(heldKeys.size===0)stopMove();
+  else if(held===c)startMove([...heldKeys].pop());
+});
+
+window.addEventListener('blur',()=>{heldKeys.clear();stopMove();});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){heldKeys.clear();stopMove();}});
+$('stopBtn').onclick=requestStop;
+
+async function setMode(m){
+  heldKeys.clear();
+  stopMove();
+  try{
+    const camIdx=Number($('cameraSelect').value);
+    await api('/api/mode',{mode:m,cameraIndex:camIdx});
+    applyModeUI(m);
+  }
+  catch(e){alert(e.message);}
+}
+$('manualMode').onclick=()=>setMode('manual');
+$('fishMode').onclick=()=>setMode('fish');
+$('restartFishBtn').onclick=async()=>{
+  try{await api('/api/fish/restart',{cameraIndex:Number($('cameraSelect').value)});await poll();}
+  catch(e){alert(e.message);}
+};
+$('stopFishBtn').onclick=async()=>{
+  try{await api('/api/fish/stop',{});await poll();}
+  catch(e){alert(e.message);}
+};
+$('cameraSelect').onchange=async()=>{
+  if(currentMode==='fish'){
+    try{await api('/api/fish/restart',{cameraIndex:Number($('cameraSelect').value)});await poll();}
+    catch(e){alert(e.message);}
+  }
+};
+
+function isSensorBlocked(val,fresh,obstacleCm,failClosedNoEcho){
+  if(!fresh||val==null)return true;
+  const n=Number(val);
+  if(!Number.isFinite(n)||n<=-1.5)return true;
+  if(failClosedNoEcho&&n<0)return true;
+  return n>=0&&n<obstacleCm;
+}
+
+function renderSensor(side,value,blocked,fresh){
+  const el=$(side+'Val');
+  if(!fresh||value==null){el.textContent='—';}
+  else if(Number(value)<=-1.5){el.textContent='FAULT';}
+  else if(Number(value)<0){el.textContent='Clear';}
+  else{el.textContent=Number(value).toFixed(1);}
+  $('sensor-'+side).classList.toggle('blocked',blocked);
+}
+
+function updateDriveButtons(connected,fresh,sideBlocked){
+  document.querySelectorAll('[data-cmd]').forEach(b=>{
+    const c=b.dataset.cmd;
+    if(c==='X')return;
+    const req=BLOCKS[c]||[];
+    b.disabled=!connected||!fresh||req.some(side=>sideBlocked[side]);
+  });
+  if(held!==null){
+    const req=BLOCKS[held]||[];
+    if(!connected||!fresh||req.some(side=>sideBlocked[side])){
+      heldKeys.clear();
+      stopMove();
+    }
+  }
+}
+
+async function poll(){
+  if(polling)return;
+  polling=true;
+  try{
+    const s=await api('/api/status');
+    lastStatus=s;
+    const obstacleCm=Number(s.obstacleCm||10);
+    const failClosedNoEcho=Boolean(s.failClosedNoEcho);
+    $('connDot').classList.toggle('on',s.connected);
+    $('connText').textContent=s.connected?'Arduino connected':'Arduino disconnected';
+    $('serialPath').textContent=s.serialPath||'';
+    if(s.mode!==currentMode)applyModeUI(s.mode);
+    const v=s.status||{};
+    const fresh=Boolean(s.sensorsFresh);
+    const sideBlocked={};
+    for(const side of ['front','right','back','left']){
+      const val=fresh?v[side]:null;
+      const blocked=isSensorBlocked(val,fresh,obstacleCm,failClosedNoEcho);
+      sideBlocked[side]=blocked;
+      renderSensor(side,val,blocked,fresh);
+    }
+    updateDriveButtons(Boolean(s.connected),fresh,sideBlocked);
+    $('sensorNote').textContent=fresh
+      ?`Live sensor data received. Readings below ${obstacleCm} cm or sensor faults block the corresponding direction.`
+      :'Sensor telemetry missing/stale: movement commands are blocked.';
+    $('thresholdNote').textContent=`Obstacle threshold: ${obstacleCm} cm · Keep wheels raised during initial testing.`;
+    const mv=v.movement||s.lastCommand||'STOP';
+    $('movementText').textContent=mv==='STOP'||mv==='X'?'Robot stopped':`Movement: ${cmdNames[mv]||mv} (${mv})`;
+    const fp=s.fishProcess||{};
+    if(document.activeElement!==$('cameraSelect')&&fp.cameraIndex!==undefined){
+      $('cameraSelect').value=String(fp.cameraIndex);
+    }
+    const vState=s.visionFresh
+      ?'VISION CONNECTED'
+      :fp.state==='installing'?'INSTALLING PYTHON DEPS...'
+      :fp.state==='starting'?'STARTING CAMERA...'
+      :fp.state==='running'?'TRACKER RUNNING'
+      :fp.state==='stopping'?'STOPPING TRACKER...'
+      :fp.state==='error'?'TRACKER ERROR'
+      :'TRACKER STOPPED';
+    $('visionTag').textContent=vState;
+    $('fishStatusNote').textContent=fp.error
+      ?`Error: ${fp.error} (Try switching Camera 0 / 1 and click Restart Tracker.)`
+      :(fp.lastLog||'If the fish is not detected, the tracker sends STOP. Obstacle checks remain active.');
+    const lastCmd=s.lastCommand||'X';
+    $('autoCommand').textContent='Command: '+(lastCmd==='X'?'STOP':`${cmdNames[lastCmd]||lastCmd} (${lastCmd})`);
+    if(s.mode==='fish'&&s.fishPreviewFresh){
+      previewImage.hidden=false;
+      previewImage.src='/api/fish/frame?t='+Date.now();
+    }else{
+      previewImage.hidden=true;
+      previewImage.removeAttribute('src');
+      previewNote.hidden=false;
+      previewNote.textContent=fp.state==='error'
+        ?'Live preview unavailable. Check the tracker error above.'
+        :'Waiting for live camera frames...';
+    }
+  }catch(e){
+    $('connDot').classList.remove('on');
+    $('connText').textContent='Backend server offline';
+    previewImage.hidden=true;
+    previewImage.removeAttribute('src');
+    previewNote.hidden=false;
+    previewNote.textContent='Dashboard connection unavailable.';
+    updateDriveButtons(false,false,{front:true,right:true,back:true,left:true});
+  }finally{
+    polling=false;
+  }
+}
+
+setInterval(poll,250);
+refreshPorts();
+poll();
+</script></body></html>

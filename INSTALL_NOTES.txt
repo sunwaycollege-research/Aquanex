@@ -1,0 +1,13 @@
+If npm install fails on Windows:
+- Install Node.js 20 LTS x64 from nodejs.org.
+- Close and reopen Command Prompt, then run `node -v` and `npm -v`.
+- Ensure Arduino IDE Serial Monitor is closed before connecting in dashboard.
+
+If fish tracker reports camera error:
+- Change CAMERA_INDEX = 1 to CAMERA_INDEX = 0 in fish_controller.py.
+- Close apps that may already be using the webcam.
+
+If the dashboard says sensors are stale:
+- Confirm firmware was uploaded to Arduino Mega.
+- Confirm baud rate is 9600 and the correct COM port is selected.
+- Check USB cable and sensor power/ground wiring.
